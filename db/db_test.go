@@ -27,6 +27,18 @@ func init() {
 	}
 }
 
+func init() {
+	var err error
+	dbClient, err = db.NewDatabaseClient(os.Getenv("DB_URL"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	pool, err = pgxpool.New(context.Background(), os.Getenv("DB_URL"))
+	if err != nil {
+		log.Fatal(err)
+	}
+}
+
 func genUser() schema.User {
 	return schema.User{
 		Email:               gofakeit.Email(),
@@ -64,6 +76,78 @@ func genDeal() schema.Deal {
 	}
 }
 
+func genUserAndDeals(ctx context.Context, amount int) (schema.User, []schema.Deal) {
+	user := genUser()
+	id, err := dbClient.AddUser(ctx, user)
+	if err != nil {
+		log.Fatal(err)
+	}
+	user.Id = id
+	deals := make([]schema.Deal, 0)
+	for i := 0; i < amount; i++ {
+		deal := genDeal()
+		deal.Country = user.SubscribedCountries[0]
+		deal.DepartureAirportCode = user.RelevantAirports[0]
+		deal.DiscountPercentage = float64(user.Threshold) + 1
+		deals = append(deals, deal)
+	}
+	newDeals, err := dbClient.SaveDeals(ctx, id, deals)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return user, newDeals
+}
+
+func genUserAndNonRelatedDeals(ctx context.Context, amount int) (schema.User, []schema.Deal) {
+	user := genUser()
+	otherUser := genUser()
+	id, err := dbClient.AddUser(ctx, user)
+	if err != nil {
+		log.Fatal(err)
+	}
+	user.Id = id
+	otherId, err := dbClient.AddUser(ctx, otherUser)
+	if err != nil {
+		log.Fatal(err)
+	}
+	otherUser.Id = otherId
+	deals := make([]schema.Deal, 0)
+	for i := 0; i < amount; i++ {
+		deal := genDeal()
+		deal.Country = otherUser.SubscribedCountries[0]
+		deal.DepartureAirportCode = user.RelevantAirports[0]
+		deal.DiscountPercentage = float64(otherUser.Threshold) + 1
+		deals = append(deals, deal)
+	}
+	newDeals, err := dbClient.SaveDeals(ctx, otherUser.Id, deals)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return user, newDeals
+}
+
+func genNonRelatedDealsWithUser(ctx context.Context, user schema.User, amount int) []schema.Deal {
+	otherUser := genUser()
+	otherId, err := dbClient.AddUser(ctx, otherUser)
+	if err != nil {
+		log.Fatal(err)
+	}
+	otherUser.Id = otherId
+	deals := make([]schema.Deal, 0)
+	for i := 0; i < amount; i++ {
+		deal := genDeal()
+		deal.Country = otherUser.SubscribedCountries[0]
+		deal.DepartureAirportCode = user.RelevantAirports[0]
+		deal.DiscountPercentage = float64(otherUser.Threshold) + 1
+		deals = append(deals, deal)
+	}
+	newDeals, err := dbClient.SaveDeals(ctx, otherUser.Id, deals)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return newDeals
+}
+
 func getCountForTable(tableName string) int {
 	query := fmt.Sprintf("SELECT COUNT(*) as total FROM %s", tableName)
 	rows, err := pool.Query(context.Background(), query)
@@ -90,18 +174,6 @@ func deleteAllDeals() {
 		log.Fatal(err)
 	}
 	_, err = pool.Exec(ctx, `DELETE FROM DEALS`)
-	if err != nil {
-		log.Fatal(err)
-	}
-}
-
-func init() {
-	var err error
-	dbClient, err = db.NewDatabaseClient(os.Getenv("DB_URL"))
-	if err != nil {
-		log.Fatal(err)
-	}
-	pool, err = pgxpool.New(context.Background(), os.Getenv("DB_URL"))
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -326,21 +398,10 @@ func TestDatabaseClient_DeleteUser(t *testing.T) {
 
 func TestDatabaseClient_GetUserDeals(t *testing.T) {
 	// generate user
-	testUser := genUser()
 	ctx := context.Background()
-	id, err := dbClient.AddUser(ctx, testUser)
-	if err != nil {
-		t.Fatal(err)
-	}
-	testUser.Id = id
 	dealAmount := 2
-	testDeals := make([]schema.Deal, 2)
-	for i := 0; i < dealAmount; i++ {
-		deal := genDeal()
-		deal.Country = testUser.SubscribedCountries[0]
-		testDeals[i] = deal
-	}
-	_, err = dbClient.SaveDeals(ctx, testUser.Id, testDeals)
+	testUser, testDeals := genUserAndDeals(ctx, dealAmount)
+	_, err := dbClient.SaveDeals(ctx, testUser.Id, testDeals)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,174 +415,91 @@ func TestDatabaseClient_GetUserDeals(t *testing.T) {
 }
 
 func TestDatabaseClient_GetNonUserDeals(t *testing.T) {
-	// generate user
-	testUser := genUser()
+	deleteAllDeals()
+	amount := 10
 	ctx := context.Background()
-	id, err := dbClient.AddUser(ctx, testUser)
-	if err != nil {
-		t.Fatal(err)
-	}
-	testUser.Id = id
-	dealAmount := 2
-	testDeals := make([]schema.Deal, 2)
-	for i := 0; i < dealAmount; i++ {
-		deal := genDeal()
-		deal.Country = testUser.SubscribedCountries[0]
-		testDeals[i] = deal
-	}
-	count := getCountForTable("DEALS")
-	//add 2 more associated with user
-	_, err = dbClient.SaveDeals(ctx, testUser.Id, testDeals)
-	if err != nil {
-		t.Fatal(err)
-	}
+	// generate user
+	testUser, _ := genUserAndNonRelatedDeals(ctx, amount)
 	deals, err := dbClient.GetNonUserDeals(ctx, testUser.Id, 100, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(deals) != count {
-		t.Fatalf("expect %d deal. received %d deals", count, len(deals))
+	if len(deals) != amount {
+		t.Fatalf("expect %d deal. received %d deals", amount, len(deals))
 	}
 }
 
 func TestDatabaseClient_GetNonUserDeals_Limit_Offset(t *testing.T) {
 	amount := 10
-	// generate user
-	testUser := genUser()
-	otherUser := genUser()
 	ctx := context.Background()
-	id, err := dbClient.AddUser(ctx, testUser)
-	if err != nil {
-		t.Fatal(err)
-	}
-	testUser.Id = id
-
-	id, err = dbClient.AddUser(ctx, otherUser)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherUser.Id = id
-	testDeals := make([]schema.Deal, amount)
-	for i := 0; i < amount; i++ {
-		deal := genDeal()
-		deal.Country = testUser.SubscribedCountries[0]
-		deal.DiscountPercentage = float64(testUser.Threshold + 1)
-		testDeals[i] = deal
-	}
-	count := getCountForTable("DEALS")
-	//add 2 more associated with user
-	_, err = dbClient.SaveDeals(ctx, testUser.Id, testDeals)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	testUserDeals, err := dbClient.GetUserDeals(ctx, testUser.Id)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	deals, err := dbClient.GetNonUserDeals(ctx, otherUser.Id, 5, 0)
+	testUser, createdDeals := genUserAndNonRelatedDeals(ctx, amount)
+	deals, err := dbClient.GetNonUserDeals(ctx, testUser.Id, 5, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(deals) != 5 {
-		t.Fatalf("expect %d deal. received %d deals", count, len(deals))
+		t.Fatalf("expect %d deal. received %d deals", 5, len(deals))
 	}
-	// check if they're the same 5 we created
-	for i, deal := range deals {
-		if !reflect.DeepEqual(testUserDeals[i], deal) {
-			t.Logf("test user deal was created at %s while returned deal was created at %s", testUserDeals[i].CreatedAt.String(), deal.CreatedAt.String())
-			t.Fatalf("deal at index '%d' was not the same deal returned by function", i)
+
+	for i, nonUserDeal := range deals {
+		correctedIndex := len(createdDeals) - 1 - i
+		retrievedDeal := createdDeals[correctedIndex]
+		retrievedDeal.CreatedAt = nonUserDeal.CreatedAt
+		retrievedDeal.UpdatedAt = nonUserDeal.UpdatedAt
+		if !reflect.DeepEqual(nonUserDeal, retrievedDeal) {
+			t.Fatalf("deals at index %d and index %d don't match.\nexpected: %+v \nreceived: %+v", i, correctedIndex, retrievedDeal, nonUserDeal)
 		}
 	}
 
-	deals, err = dbClient.GetNonUserDeals(ctx, otherUser.Id, 5, 5)
+	deals, err = dbClient.GetNonUserDeals(ctx, testUser.Id, 5, 5)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(deals) != 5 {
-		t.Fatalf("expect %d deal. received %d deals", count, len(deals))
+		t.Fatalf("expect %d deal. received %d deals", 5, len(deals))
 	}
 
-	// check if they're the same 5 we created
-	for i, deal := range deals {
-		if !reflect.DeepEqual(testUserDeals[len(deals)+i], deal) {
-			t.Fatalf("deal at index '%d' was not the same deal from original index '%d' returned by function", i, len(testDeals)-i-1)
+	for i, nonUserDeal := range deals {
+		correctedIndex := len(deals) - 1 - i
+		retrievedDeal := createdDeals[correctedIndex]
+		retrievedDeal.CreatedAt = nonUserDeal.CreatedAt
+		retrievedDeal.UpdatedAt = nonUserDeal.UpdatedAt
+		if !reflect.DeepEqual(nonUserDeal, retrievedDeal) {
+			t.Fatalf("deals at index %d and %d don't match.\nexpected: %+v \nreceived: %+v", i, correctedIndex, retrievedDeal, nonUserDeal)
 		}
 	}
 
 }
 
 func TestDatabaseClient_GetNonUserDeals_Country_Limit_Offset(t *testing.T) {
-	amount := 10
-	// generate user
-	testUser := genUser()
-	otherUser := genUser()
+	deleteAllDeals()
 	ctx := context.Background()
-	id, err := dbClient.AddUser(ctx, testUser)
-	if err != nil {
-		t.Fatal(err)
-	}
-	testUser.Id = id
+	amount := 10
+	testUser, createdDeals := genUserAndNonRelatedDeals(ctx, amount)
+	subscribedCountry := createdDeals[0].Country
 
-	id, err = dbClient.AddUser(ctx, otherUser)
-	if err != nil {
-		t.Fatal(err)
-	}
-	otherUser.Id = id
-	testDeals := make([]schema.Deal, amount)
-	for i := 0; i < amount; i++ {
-		deal := genDeal()
-		deal.Country = testUser.SubscribedCountries[0]
-		deal.DiscountPercentage = float64(testUser.Threshold + 1)
-		testDeals[i] = deal
-	}
-	count := getCountForTable("DEALS")
-	//add 2 more associated with user
-	_, err = dbClient.SaveDeals(ctx, testUser.Id, testDeals)
-	if err != nil {
-		t.Fatal(err)
+	// make other deals cuz why not
+	otherCreatedDeals := genNonRelatedDealsWithUser(ctx, testUser, amount*2)
+	otherSubscribedCountry := otherCreatedDeals[0].Country
+
+	if subscribedCountry == otherSubscribedCountry {
+		t.Fatal("unlucky, re-run this test")
 	}
 
-	testUserDeals, err := dbClient.GetUserDeals(ctx, testUser.Id)
+	deals, err := dbClient.GetNonUserDealsForCountry(ctx, testUser.Id, amount*10, 0, subscribedCountry)
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	deals, err := dbClient.GetNonUserDealsForCountry(ctx, otherUser.Id, 5, 0, testUser.SubscribedCountries[0])
-	if err != nil {
-		t.Fatal(err)
+	if len(deals) != amount {
+		t.Fatalf("expect %d deals. received %d deals", amount, len(deals))
 	}
-	if len(deals) != 5 {
-		t.Fatalf("expect %d deal. received %d deals", count, len(deals))
-	}
-	// check if they're the same 5 we created
-	for i, deal := range deals {
-		if !reflect.DeepEqual(testUserDeals[i], deal) {
-			t.Logf("test user deal was created at %s while returned deal was created at %s", testUserDeals[i].CreatedAt.String(), deal.CreatedAt.String())
-			t.Fatalf("deal at index '%d' was not the same deal returned by function", i)
-		}
-		if testUserDeals[i].Country != testUser.SubscribedCountries[0] {
-			t.Logf("deal country %s does not match the desired country of %s", testUserDeals[i].Country, testUser.SubscribedCountries[0])
-		}
-	}
-
-	deals, err = dbClient.GetNonUserDeals(ctx, otherUser.Id, 5, 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(deals) != 5 {
-		t.Fatalf("expect %d deal. received %d deals", count, len(deals))
-	}
-
-	// check if they're the same 5 we created
-	for i, deal := range deals {
-		testUserDeal := testUserDeals[len(deals)+i]
-		if !reflect.DeepEqual(testUserDeal, deal) {
-			t.Fatalf("deal at index '%d' was not the same deal from original index '%d' returned by function", i, len(testDeals)-i-1)
-		}
-		if testUserDeal.Country != testUser.SubscribedCountries[0] {
-			t.Logf("deal country %s does not match the desired country of %s", testUserDeal.Country, testUser.SubscribedCountries[0])
+	for i, nonUserDeal := range deals {
+		correctedIndex := len(deals) - 1 - i
+		retrievedDeal := createdDeals[correctedIndex]
+		retrievedDeal.CreatedAt = nonUserDeal.CreatedAt
+		retrievedDeal.UpdatedAt = nonUserDeal.UpdatedAt
+		if !reflect.DeepEqual(nonUserDeal, retrievedDeal) {
+			t.Fatalf("deals at index %d and %d don't match.\nexpected: %+v \nreceived: %+v", i, correctedIndex, retrievedDeal, nonUserDeal)
 		}
 	}
 

@@ -359,10 +359,15 @@ func (client DatabaseClient) GetUserDeals(ctx context.Context, id int) ([]schema
 }
 
 func (client DatabaseClient) GetNonUserDeals(ctx context.Context, id, limit, offset int) ([]schema.Deal, error) {
+	user, err := client.GetUser(ctx, id)
+	if err != nil {
+		return []schema.Deal{}, err
+	}
 	args := pgx.NamedArgs{
-		"USER_ID": id,
-		"LIMIT":   limit,
-		"OFFSET":  offset,
+		"USER_ID":           id,
+		"LIMIT":             limit,
+		"OFFSET":            offset,
+		"RELEVANT_AIRPORTS": user.RelevantAirports,
 	}
 	rows, err := client.db.Query(ctx, getNonUserDealsQuery, args)
 	if err != nil {
@@ -376,11 +381,16 @@ func (client DatabaseClient) GetNonUserDeals(ctx context.Context, id, limit, off
 }
 
 func (client DatabaseClient) GetNonUserDealsForCountry(ctx context.Context, id, limit, offset int, country string) ([]schema.Deal, error) {
+	user, err := client.GetUser(ctx, id)
+	if err != nil {
+		return []schema.Deal{}, err
+	}
 	args := pgx.NamedArgs{
-		"ID":      id,
-		"LIMIT":   limit,
-		"OFFSET":  offset,
-		"COUNTRY": country,
+		"USER_ID":           id,
+		"LIMIT":             limit,
+		"OFFSET":            offset,
+		"RELEVANT_AIRPORTS": user.RelevantAirports,
+		"COUNTRY":           country,
 	}
 	rows, err := client.db.Query(ctx, getNonUserDealsCountryQuery, args)
 	if err != nil {
