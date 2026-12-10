@@ -6,6 +6,7 @@ import (
 	"github.com/Keith1039/foptimize/db"
 	"github.com/Keith1039/foptimize/schema"
 	"github.com/brianvoe/gofakeit/v7"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
@@ -40,7 +41,9 @@ func init() {
 }
 
 func genUser() schema.User {
+	sub, _ := uuid.Parse(gofakeit.UUID())
 	return schema.User{
+		Sub:                 sub,
 		Email:               gofakeit.Email(),
 		RelevantAirports:    []string{gofakeit.AirlineAirportIATA()},
 		SubscribedCountries: []string{gofakeit.Country()},
@@ -188,7 +191,7 @@ func TestDatabaseClient_AddUser(t *testing.T) {
 	}
 	testUser.Id = id
 	// grab latest user
-	query := `SELECT ID, EMAIL, ACTIVATED,RELEVANT_AIRPORTS, SUBSCRIBED_COUNTRIES, CONFIG, EMAIL_CONFIG, THRESHOLD, CREATED_AT, UPDATED_AT FROM USERS WHERE ID=$1`
+	query := `SELECT ID, SUB, EMAIL, ACTIVATED,RELEVANT_AIRPORTS, SUBSCRIBED_COUNTRIES, CONFIG, EMAIL_CONFIG, THRESHOLD, CREATED_AT, UPDATED_AT FROM USERS WHERE ID=$1`
 	rows, err := pool.Query(ctx, query, id)
 	if err != nil {
 		t.Fatal(err)
@@ -222,6 +225,27 @@ func TestDatabaseClient_GetUser(t *testing.T) {
 	testUser.UpdatedAt = user.UpdatedAt
 	if !reflect.DeepEqual(user, testUser) {
 		t.Fatalf("user: %+v is not equal to test user: %+v", user, testUser)
+	}
+}
+
+func TestDatabaseClient_GetUserViaSub(t *testing.T) {
+	testUser := genUser()
+	ctx := context.Background()
+	id, err := dbClient.AddUser(ctx, testUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testUser, err = dbClient.GetUser(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub := testUser.Sub
+	user, err := dbClient.GetUserViaSub(ctx, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(user, testUser) {
+		t.Fatalf("expected user: %+v \n received user: %+v", user, testUser)
 	}
 }
 
@@ -286,9 +310,9 @@ func TestDatabaseClient_SaveDeals(t *testing.T) {
 	}
 	testUser.Id = id
 	oldDeal := genDeal()
-	oldDeal.DiscountPercentage = float64(testUser.Threshold) - 1
+	oldDeal.DiscountPercentage = float64(testUser.Threshold) + 1
 	secondDeal := genDeal()
-	secondDeal.DiscountPercentage = float64(testUser.Threshold)
+	secondDeal.DiscountPercentage = float64(testUser.Threshold) - 1
 	thirdDeal := genDeal()
 	thirdDeal.DiscountPercentage = float64(testUser.Threshold)
 	// old deal and third deal will be allowed
@@ -298,7 +322,7 @@ func TestDatabaseClient_SaveDeals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(metThreshold) != 1 {
+	if len(metThreshold) != 2 {
 		t.Fatalf("expected %d, received %d deals that met threshold", 1, len(metThreshold))
 	}
 

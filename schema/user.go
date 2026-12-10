@@ -1,9 +1,13 @@
 package schema
 
-import "time"
+import (
+	"github.com/google/uuid"
+	"time"
+)
 
 type User struct {
 	Id                  int         `json:"id" db:"id"`
+	Sub                 uuid.UUID   `json:"sub" db:"sub"`
 	Email               string      `json:"email" db:"email"`
 	Activated           bool        `json:"activated" db:"activated"`
 	RelevantAirports    []string    `json:"relevant_airports" db:"relevant_airports"`

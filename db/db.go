@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Keith1039/foptimize/schema"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -41,6 +42,7 @@ func (client DatabaseClient) GetConn() *pgxpool.Pool {
 
 func (client DatabaseClient) AddUser(ctx context.Context, user schema.User) (int, error) {
 	args := pgx.NamedArgs{
+		"SUB":                  user.Sub,
 		"EMAIL":                user.Email,
 		"RELEVANT_AIRPORTS":    user.RelevantAirports,
 		"SUBSCRIBED_COUNTRIES": user.SubscribedCountries,
@@ -77,6 +79,19 @@ func (client DatabaseClient) UpdateUser(ctx context.Context, user schema.User) e
 
 func (client DatabaseClient) GetUser(ctx context.Context, id int) (schema.User, error) {
 	rows, err := client.db.Query(ctx, findUserQuery, id)
+	if err != nil {
+		return schema.User{}, err
+	}
+	// closes row and puts into struct
+	user, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[schema.User])
+	if err != nil {
+		return schema.User{}, err
+	}
+	return user, nil
+}
+
+func (client DatabaseClient) GetUserViaSub(ctx context.Context, sub uuid.UUID) (schema.User, error) {
+	rows, err := client.db.Query(ctx, findUserViaSubQuery, sub)
 	if err != nil {
 		return schema.User{}, err
 	}
@@ -179,7 +194,7 @@ func (client DatabaseClient) isInactiveAssociatedDeal(ctx context.Context, id in
 	dealId, err := pgx.CollectOneRow(rows, pgx.RowTo[int])
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
-			return 0 // default value
+			return 0 // default valueF
 		} else {
 			log.Fatal(err)
 		}
