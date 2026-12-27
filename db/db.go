@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/Keith1039/foptimize/schema"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -90,7 +89,7 @@ func (client DatabaseClient) GetUser(ctx context.Context, id int) (schema.User, 
 	return user, nil
 }
 
-func (client DatabaseClient) GetUserViaSub(ctx context.Context, sub uuid.UUID) (schema.User, error) {
+func (client DatabaseClient) GetUserViaSub(ctx context.Context, sub string) (schema.User, error) {
 	rows, err := client.db.Query(ctx, findUserViaSubQuery, sub)
 	if err != nil {
 		return schema.User{}, err

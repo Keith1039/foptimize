@@ -6,7 +6,6 @@ import (
 	"github.com/Keith1039/foptimize/db"
 	"github.com/Keith1039/foptimize/schema"
 	"github.com/brianvoe/gofakeit/v7"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
@@ -41,7 +40,7 @@ func init() {
 }
 
 func genUser() schema.User {
-	sub, _ := uuid.Parse(gofakeit.UUID())
+	sub := gofakeit.UUID()
 	return schema.User{
 		Sub:                 sub,
 		Email:               gofakeit.Email(),
