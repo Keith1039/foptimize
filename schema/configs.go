@@ -34,6 +34,6 @@ func (c Config) TransformParams() map[string]string {
 }
 
 type EmailConfig struct {
-	Subscribed bool   `json:"subscribed"`
-	BatchType  string `json:"batch_type"`
+	Subscribed bool      `json:"subscribed"`
+	BatchType  BatchType `json:"batch_type"`
 }

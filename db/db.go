@@ -114,6 +114,22 @@ func (client DatabaseClient) GetUsers(ctx context.Context) ([]schema.User, error
 	return users, nil
 }
 
+func (client DatabaseClient) GetUsersOfFrequency(ctx context.Context, batchType schema.BatchType) ([]schema.User, error) {
+	args := pgx.NamedArgs{
+		"BATCH_TYPE": batchType,
+	}
+
+	rows, err := client.db.Query(ctx, getAllUsersOfFrequency, args)
+	if err != nil {
+		return []schema.User{}, err
+	}
+	users, err := pgx.CollectRows(rows, pgx.RowToStructByName[schema.User])
+	if err != nil {
+		return []schema.User{}, err
+	}
+	return users, nil
+}
+
 // will need cascade logic
 
 func (client DatabaseClient) DeleteUser(ctx context.Context, id int) error {

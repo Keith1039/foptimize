@@ -33,10 +33,7 @@ func init() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	pool, err = pgxpool.New(context.Background(), os.Getenv("DB_URL"))
-	if err != nil {
-		log.Fatal(err)
-	}
+	pool = dbClient.GetConn()
 }
 
 func genUser() schema.User {
@@ -49,6 +46,24 @@ func genUser() schema.User {
 		Config:              schema.Config{TravelDuration: "2"},
 		Threshold:           gofakeit.Number(0, 100),
 	}
+}
+
+func genUsersOfSpecificFrequency(subscribed bool, batchType schema.BatchType, amount int) []schema.User {
+	var users []schema.User
+	for i := 0; i < amount; i++ {
+		sub := gofakeit.UUID()
+		user := schema.User{
+			Sub:                 sub,
+			Email:               gofakeit.Email(),
+			RelevantAirports:    []string{gofakeit.AirlineAirportIATA()},
+			SubscribedCountries: []string{gofakeit.Country()},
+			Config:              schema.Config{TravelDuration: "2"},
+			EmailConfig:         schema.EmailConfig{Subscribed: subscribed, BatchType: batchType},
+			Threshold:           gofakeit.Number(0, 100),
+		}
+		users = append(users, user)
+	}
+	return users
 }
 
 func genDeal() schema.Deal {
@@ -287,6 +302,48 @@ func TestDatabaseClient_GetUsers(t *testing.T) {
 	}
 
 }
+
+// create a bunch of users of specific frequency's and see if it matches
+func TestDatabaseClient_GetUsersOfFrequency(t *testing.T) {
+	var err error
+	ctx := context.Background()
+	amount := 100
+	batchType := schema.QUARTERLY
+	// will show up
+	users := genUsersOfSpecificFrequency(true, batchType, amount)
+	for _, user := range users {
+		_, err := dbClient.AddUser(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// won't show up because not subscribed
+	users = genUsersOfSpecificFrequency(false, batchType, amount)
+	for _, user := range users {
+		_, err = dbClient.AddUser(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// won't show up because wrong BatchType
+	users = genUsersOfSpecificFrequency(false, schema.MONTHLY, amount)
+	for _, user := range users {
+		_, err = dbClient.AddUser(ctx, user)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	users, err = dbClient.GetUsersOfFrequency(ctx, batchType)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(users) != amount {
+		t.Fatalf("expected %d, received %d", amount, len(users))
+	}
+}
+
 func TestDatabaseClient_UpdateUser(t *testing.T) {
 	testUser := genUser()
 	ctx := context.Background()
@@ -438,7 +495,6 @@ func TestDatabaseClient_SaveOtherDeals(t *testing.T) {
 	if len(others) != amount {
 		t.Fatalf("expected %d, received %d", amount, len(others))
 	}
-	t.Log("survived that check, so 100 other deals now exist")
 	err = dbClient.SaveOtherDeals(ctx, others)
 	if err != nil {
 		t.Fatal(err)
