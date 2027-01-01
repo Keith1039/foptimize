@@ -93,10 +93,11 @@ func genUserAndDeals(ctx context.Context, amount int) (schema.User, []schema.Dea
 		deal.DiscountPercentage = float64(user.Threshold) + 1
 		deals = append(deals, deal)
 	}
-	newDeals, err := dbClient.SaveDeals(ctx, id, deals)
+	res, err := dbClient.SaveDeals(ctx, id, deals)
 	if err != nil {
 		log.Fatal(err)
 	}
+	newDeals := res.MetThreshold
 	return user, newDeals
 }
 
@@ -121,10 +122,11 @@ func genUserAndNonRelatedDeals(ctx context.Context, amount int) (schema.User, []
 		deal.DiscountPercentage = float64(otherUser.Threshold) + 1
 		deals = append(deals, deal)
 	}
-	newDeals, err := dbClient.SaveDeals(ctx, otherUser.Id, deals)
+	res, err := dbClient.SaveDeals(ctx, otherUser.Id, deals)
 	if err != nil {
 		log.Fatal(err)
 	}
+	newDeals := res.MetThreshold
 	return user, newDeals
 }
 
@@ -143,10 +145,29 @@ func genNonRelatedDealsWithUser(ctx context.Context, user schema.User, amount in
 		deal.DiscountPercentage = float64(otherUser.Threshold) + 1
 		deals = append(deals, deal)
 	}
-	newDeals, err := dbClient.SaveDeals(ctx, otherUser.Id, deals)
+	res, err := dbClient.SaveDeals(ctx, otherUser.Id, deals)
 	if err != nil {
 		log.Fatal(err)
 	}
+	newDeals := res.MetThreshold
+	return newDeals
+}
+
+func genNonRelatedDealsForUser(ctx context.Context, user schema.User, amount int) []schema.Deal {
+	otherUser := genUser()
+	deals := make([]schema.Deal, 0)
+	for i := 0; i < amount; i++ {
+		deal := genDeal()
+		deal.Country = otherUser.SubscribedCountries[0]
+		deal.DepartureAirportCode = user.RelevantAirports[0]
+		deal.DiscountPercentage = float64(user.Threshold) + 1
+		deals = append(deals, deal)
+	}
+	res, err := dbClient.SaveDeals(ctx, user.Id, deals)
+	if err != nil {
+		log.Fatal(err)
+	}
+	newDeals := res.Others
 	return newDeals
 }
 
@@ -317,10 +338,11 @@ func TestDatabaseClient_SaveDeals(t *testing.T) {
 	// old deal and third deal will be allowed
 	thirdDeal.Country = testUser.SubscribedCountries[0]
 	oldDeal.Country = testUser.SubscribedCountries[0]
-	metThreshold, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{oldDeal, secondDeal, thirdDeal})
+	res, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{oldDeal, secondDeal, thirdDeal})
 	if err != nil {
 		t.Fatal(err)
 	}
+	metThreshold := res.MetThreshold
 	if len(metThreshold) != 2 {
 		t.Fatalf("expected %d, received %d deals that met threshold", 1, len(metThreshold))
 	}
@@ -343,17 +365,18 @@ func TestDatabaseClient_SaveDeals(t *testing.T) {
 		t.Fatalf("deals: total should be 2, but got %d", total)
 	}
 
-	metThreshold, err = dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{oldDeal, thirdDeal})
+	res, err = dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{oldDeal, secondDeal, thirdDeal})
 	if err != nil {
 		t.Fatal(err)
 	}
+	metThreshold = res.MetThreshold
 	if len(metThreshold) != 0 {
 		t.Fatalf("existing deals should not be returned, but got %d", len(metThreshold))
 	}
 
 	invalidDeal := genDeal()
 	invalidDeal.StartDate = ""
-	metThreshold, err = dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{invalidDeal})
+	res, err = dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{invalidDeal})
 	if err == nil {
 		t.Fatal("invalid deal should have been rejected")
 	}
@@ -370,10 +393,11 @@ func TestDatabaseClient_SaveDeals_Update(t *testing.T) {
 	deal := genDeal()
 	deal.Country = testUser.SubscribedCountries[0]
 	deal.DiscountPercentage = float64(testUser.Threshold + 1)
-	metThreshold, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
+	res, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
 	if err != nil {
 		t.Fatal(err)
 	}
+	metThreshold := res.MetThreshold
 	dealId := metThreshold[0].Id
 	// change the finances
 	deal.Price = gofakeit.Float64Range(0, 9000)
@@ -398,6 +422,31 @@ func TestDatabaseClient_SaveDeals_Update(t *testing.T) {
 		t.Fatal("deal was not updated properly 'SaveDeals'")
 	}
 
+}
+
+func TestDatabaseClient_SaveOtherDeals(t *testing.T) {
+	ctx := context.Background()
+	amount := 100
+	testUser := genUser()
+	id, err := dbClient.AddUser(ctx, testUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testUser.Id = id
+	deleteAllDeals() // to make my life easier
+	others := genNonRelatedDealsForUser(ctx, testUser, amount)
+	if len(others) != amount {
+		t.Fatalf("expected %d, received %d", amount, len(others))
+	}
+	t.Log("survived that check, so 100 other deals now exist")
+	err = dbClient.SaveOtherDeals(ctx, others)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tableCount := getCountForTable("DEALS")
+	if tableCount != amount {
+		t.Fatalf("expected %d, received %d", amount, tableCount)
+	}
 }
 
 func TestDatabaseClient_DeleteUser(t *testing.T) {
@@ -539,10 +588,11 @@ func TestDatabaseClient_RemoveDealAssociation(t *testing.T) {
 	deal := genDeal()
 	deal.Country = testUser.SubscribedCountries[0]
 	deal.DiscountPercentage = float64(testUser.Threshold + 1)
-	metThreshold, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
+	res, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
 	if err != nil {
 		t.Fatal(err)
 	}
+	metThreshold := res.MetThreshold
 	dealId := metThreshold[0].Id
 	err = dbClient.RemoveDealAssociation(ctx, testUser.Id, dealId)
 	if err != nil {
@@ -570,10 +620,11 @@ func TestDatabaseClient_reactivate_user_deal(t *testing.T) {
 	deal := genDeal()
 	deal.Country = testUser.SubscribedCountries[0]
 	deal.DiscountPercentage = float64(testUser.Threshold + 1)
-	metThreshold, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
+	res, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
 	if err != nil {
 		t.Fatal(err)
 	}
+	metThreshold := res.MetThreshold
 	dealId := metThreshold[0].Id
 	err = dbClient.RemoveDealAssociation(ctx, testUser.Id, dealId)
 	if err != nil {
@@ -612,10 +663,11 @@ func TestDatabaseClient_GetDeal(t *testing.T) {
 	deal := genDeal()
 	deal.Country = testUser.SubscribedCountries[0]
 	deal.DiscountPercentage = float64(testUser.Threshold) + 1
-	returnedDeals, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
+	res, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
 	if err != nil {
 		t.Fatal(err)
 	}
+	returnedDeals := res.MetThreshold
 	retrievedDeal, err := dbClient.GetDeal(ctx, returnedDeals[0].Id)
 	if err != nil {
 		t.Fatal(err)
@@ -641,10 +693,11 @@ func TestDatabaseClient_AddSentEmail(t *testing.T) {
 	deal := genDeal()
 	deal.Country = testUser.SubscribedCountries[0]
 	deal.DiscountPercentage = float64(testUser.Threshold) + 1
-	returnedDeals, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
+	res, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal})
 	if err != nil {
 		t.Fatal(err)
 	}
+	returnedDeals := res.MetThreshold
 	emailId := gofakeit.UUID()
 	err = dbClient.AddSentEmail(ctx, id, emailId, returnedDeals)
 	if err != nil {
@@ -684,11 +737,12 @@ func TestDatabaseClient_GetUnsentEmails(t *testing.T) {
 	deal2.Country = testUser.SubscribedCountries[0]
 	// we have to deal with old entries first
 	deleteAllDeals()
-	thresholdDeals, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal, deal2})
-	newDeal2 := thresholdDeals[1]
+	res, err := dbClient.SaveDeals(ctx, testUser.Id, []schema.Deal{deal, deal2})
 	if err != nil {
 		t.Fatal(err)
 	}
+	thresholdDeals := res.MetThreshold
+	newDeal2 := thresholdDeals[1]
 	emailId := gofakeit.UUID()
 	err = dbClient.AddSentEmail(ctx, id, emailId, thresholdDeals[:1])
 	if err != nil {

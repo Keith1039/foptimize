@@ -149,6 +149,28 @@ func getAddDealArgs(deal schema.Deal) pgx.NamedArgs {
 	}
 }
 
+func (client DatabaseClient) getDealIdIfExists(ctx context.Context, deal schema.Deal) (int, error) {
+	args := pgx.NamedArgs{
+		"NAME":                   deal.Name,
+		"COUNTRY":                deal.Country,
+		"START_DATE":             deal.StartDate,
+		"END_DATE":               deal.EndDate,
+		"DEPARTURE_AIRPORT_CODE": deal.DepartureAirportCode,
+		"ARRIVAL_AIRPORT_CODE":   deal.ArrivalAirportCode,
+		"FLIGHT_DURATION":        deal.FlightDuration,
+		"STOPS":                  deal.Stops,
+	}
+	rows, err := client.db.Query(ctx, dealMightExistQuery, args)
+	if err != nil {
+		return 0, err
+	}
+	dealId, err := pgx.CollectOneRow(rows, pgx.RowToStructByName[int])
+	if err != nil {
+		return 0, err
+	}
+	return dealId, nil
+}
+
 // check if deal is already associated with the user regardless of ACTIVE status
 func (client DatabaseClient) dealExistsForUser(ctx context.Context, id int, deal schema.Deal) int {
 	args := pgx.NamedArgs{
@@ -291,29 +313,37 @@ func (client DatabaseClient) RemoveDealAssociation(ctx context.Context, userId, 
 	return nil
 }
 
+type SaveDealsResults struct {
+	MetThreshold []schema.Deal
+	Others       []schema.Deal
+}
+
 // SaveDeals saves deals and updates existing deal prices to ensure accuracy
 // deals given to this function will NOT have ids but deals returned by this function WILL
-func (client DatabaseClient) SaveDeals(ctx context.Context, id int, deals []schema.Deal) ([]schema.Deal, error) {
+func (client DatabaseClient) SaveDeals(ctx context.Context, id int, deals []schema.Deal) (SaveDealsResults, error) {
 	var rollBackErr error
 	var metThreshold []schema.Deal
+	var others []schema.Deal
 	user, err := client.GetUser(ctx, id)
 	if err != nil {
-		return []schema.Deal{}, err
+		return SaveDealsResults{}, err
 	}
 	tx, err := client.db.BeginTx(ctx, pgx.TxOptions{})
 	if err != nil {
-		return []schema.Deal{}, err
+		return SaveDealsResults{}, err
 	}
 	countryMap := arrToMap(user.SubscribedCountries)
 	for _, deal := range deals {
 		// validate deal
 		err = deal.Validate()
 		if err != nil {
-			return []schema.Deal{}, fmt.Errorf("deal with link '%s' failed validation with error %w", deal.FlightLink, err)
+			return SaveDealsResults{}, fmt.Errorf("deal with link '%s' failed validation with error %w", deal.FlightLink, err)
 		}
 
 		// check if it's a subscribed country... if not, skip iteration
+		// but add it to others first
 		if _, ok := countryMap[deal.Country]; !ok {
+			others = append(others, deal)
 			continue
 		}
 
@@ -333,7 +363,7 @@ func (client DatabaseClient) SaveDeals(ctx context.Context, id int, deals []sche
 		if err != nil {
 			rollBackErr = tx.Rollback(ctx)
 			fmt.Printf("Rollback Error occured: %v", rollBackErr)
-			return []schema.Deal{}, err
+			return SaveDealsResults{}, err
 		}
 		// map to user (if the deal was already associated, set ACTIVE to true)
 		err = client.MapUserAndDeal(ctx, tx, id, dealId)
@@ -341,7 +371,7 @@ func (client DatabaseClient) SaveDeals(ctx context.Context, id int, deals []sche
 			// doesn't matter
 			rollBackErr = tx.Rollback(ctx)
 			fmt.Printf("Rollback Error occured: %v", rollBackErr)
-			return []schema.Deal{}, err
+			return SaveDealsResults{}, err
 		}
 
 		// next we check if threshold is met, so we can return them
@@ -355,11 +385,57 @@ func (client DatabaseClient) SaveDeals(ctx context.Context, id int, deals []sche
 
 	err = tx.Commit(ctx)
 	if err != nil {
-		return []schema.Deal{}, err
+		return SaveDealsResults{}, err
 	}
-	return metThreshold, err
+	return SaveDealsResults{MetThreshold: metThreshold, Others: others}, nil
 }
 
+func (client DatabaseClient) SaveOtherDeals(ctx context.Context, deals []schema.Deal) error {
+	var dealId int
+	var rollBackErr error
+	tx, err := client.db.BeginTx(ctx, pgx.TxOptions{})
+	if err != nil {
+		return err
+	}
+	for _, deal := range deals {
+		err = deal.Validate()
+		if err != nil {
+			return fmt.Errorf("deal with link '%s' failed validation with error %w", deal.FlightLink, err)
+		}
+
+		dealId, err = client.getDealIdIfExists(ctx, deal)
+		if err != nil && errors.Is(err, pgx.ErrNoRows) {
+			_, err = client.addDeal(ctx, tx, deal)
+			if err != nil {
+				rollBackErr = tx.Rollback(ctx)
+				fmt.Printf("Rollback Error occured: %v", rollBackErr)
+				return err
+			}
+			// on to the next loop
+			continue
+		} else if err != nil {
+			return err
+		}
+
+		deal, err = client.GetDealWithQueryable(ctx, tx, dealId)
+		if err != nil {
+			rollBackErr = tx.Rollback(ctx)
+			fmt.Printf("Rollback Error occured: %v", rollBackErr)
+			return err
+		}
+		err = client.updateDeal(ctx, tx, dealId, deal)
+		if err != nil {
+			rollBackErr = tx.Rollback(ctx)
+			fmt.Printf("Rollback Error occured: %v", rollBackErr)
+			return err
+		}
+	}
+	err = tx.Commit(ctx)
+	if err != nil {
+		return err
+	}
+	return nil
+}
 func (client DatabaseClient) GetUserDeals(ctx context.Context, id int) ([]schema.Deal, error) {
 	rows, err := client.db.Query(ctx, getUserDealsQuery, id)
 	if err != nil {
