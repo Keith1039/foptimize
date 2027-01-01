@@ -212,37 +212,6 @@ const getUserDealsQuery = `SELECT
 						ORDER BY DEALS.ID DESC
 						`
 
-//const getNonUserDealsQuery = `SELECT
-//							ID,
-//							DESTINATION_ID,
-//							NAME,
-//							COUNTRY,
-//							PRICE,
-//							AVERAGE_PRICE,
-//							DISCOUNT_PERCENTAGE,
-//							DEALS.FLIGHT_LINK,
-//							SERP_API_FLIGHT_LINK,
-//							THUMBNAIL,
-//							START_DATE,
-//							END_DATE,
-//							DEPARTURE_AIRPORT_CODE,
-//							ARRIVAL_AIRPORT_CODE,
-//							FLIGHT_DURATION,
-//							STOPS,
-//							AIRLINE,
-//							AIRLINE_CODE,
-//							DESCRIPTION,
-//							HIGHLIGHTS,
-//							DEALS.CREATED_AT,
-//							DEALS.UPDATED_AT
-//						FROM DEALS
-//						INNER JOIN DEAL_MAPPING
-//						ON DEALS.ID=DEAL_MAPPING.DEAL_ID AND USER_ID <> @ID
-//						ORDER BY DEALS.ID DESC
-//						LIMIT @LIMIT
-//						OFFSET @OFFSET
-//						`
-
 const getNonUserDealsQuery = `SELECT
 							ID,
 							DESTINATION_ID,
@@ -328,6 +297,27 @@ const getNonUserDealsCountryQuery = `SELECT
 						LIMIT @LIMIT
 						OFFSET @OFFSET
 						`
+
+const deleteExpiredFromEmailTrackingQuery = `
+	DELETE FROM EMAIL_TRACKING
+	WHERE DEAL_ID IN (
+	    SELECT
+	        ID AS DEAL_ID
+	    FROM DEALS
+	    WHERE TO_TIMESTAMP(START_DATE, 'YYYY-MM-DD') < NOW()
+	);
+`
+const deleteExpiredFromDealMappingQuery = `	
+	DELETE FROM DEAL_MAPPING
+	WHERE DEAL_ID IN (
+	    SELECT
+	        ID AS DEAL_ID
+	    FROM DEALS
+	    WHERE TO_TIMESTAMP(START_DATE, 'YYYY-MM-DD') < NOW()
+	);
+`
+
+const deleteExpiredDealsQuery = `DELETE FROM DEALS WHERE TO_TIMESTAMP(START_DATE, 'YYYY-MM-DD') < NOW();`
 
 // Email Tracking queries
 const addEmailTrackingQuery = `INSERT INTO EMAIL_TRACKING(EMAIL_ID, USER_ID, DEAL_ID) VALUES (@EMAIL_ID, @USER_ID, @DEAL_ID)`

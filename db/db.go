@@ -574,6 +574,27 @@ func (client DatabaseClient) GetUnsentEmails(ctx context.Context) ([]schema.User
 	return dealLinks, nil
 }
 
+func (client DatabaseClient) DeleteExpiredDeals(ctx context.Context, db Queryable) (int64, error) {
+	var total int64
+	info, err := db.Exec(ctx, deleteExpiredFromEmailTrackingQuery)
+	if err != nil {
+		return 0, err
+	}
+	total += info.RowsAffected()
+
+	info, err = db.Exec(ctx, deleteExpiredFromDealMappingQuery)
+	if err != nil {
+		return 0, err
+	}
+	total += info.RowsAffected()
+
+	info, err = db.Exec(ctx, deleteExpiredDealsQuery)
+	if err != nil {
+		return 0, err
+	}
+	total += info.RowsAffected()
+	return total, nil
+}
 func (client DatabaseClient) Close() {
 	client.db.Close()
 }

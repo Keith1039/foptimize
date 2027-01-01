@@ -93,6 +93,24 @@ func genDeal() schema.Deal {
 	}
 }
 
+func genExpiredDeals(user schema.User, amount int) []schema.Deal {
+	var deals []schema.Deal
+	for i := 0; i < amount; i++ {
+		deal := genDeal()
+		deal.Country = user.SubscribedCountries[0]
+		deal.DepartureAirportCode = user.RelevantAirports[0]
+		deal.DiscountPercentage = float64(user.Threshold) + 1
+		t, err := time.Parse(time.DateOnly, "1999-01-01")
+		if err != nil {
+			log.Fatal(err)
+		}
+		t2 := t.Add(time.Hour * time.Duration(24*gofakeit.Number(14, 21)))
+		deal.StartDate = t.String()
+		deal.EndDate = t2.String()
+		deals = append(deals, deal)
+	}
+	return deals
+}
 func genUserAndDeals(ctx context.Context, amount int) (schema.User, []schema.Deal) {
 	user := genUser()
 	id, err := dbClient.AddUser(ctx, user)
@@ -814,5 +832,33 @@ func TestDatabaseClient_GetUnsentEmails(t *testing.T) {
 	userDealLink := userDealLinks[0]
 	if userDealLink.UserId != id && userDealLink.DealId != newDeal2.Id {
 		t.Fatalf("expected user id of '%d' and deal id '%d' but received user id of '%d' and deal id of '%d'", id, newDeal2.Id, userDealLink.UserId, userDealLink.DealId)
+	}
+}
+
+func TestDatabaseClient_DeleteExpiredDeals(t *testing.T) {
+	ctx := context.Background()
+	deleteAllDeals() // make my life easier
+	amount := 100
+	testUser := genUser()
+	id, err := dbClient.AddUser(ctx, testUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	testUser.Id = id
+	deals := genExpiredDeals(testUser, amount)
+	results, err := dbClient.SaveDeals(ctx, id, deals) // save them
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(results.MetThreshold) != amount {
+		t.Fatalf("expected amount of deals to be %d, got %d", amount, len(results.MetThreshold))
+	}
+	affected, err := dbClient.DeleteExpiredDeals(ctx, dbClient.GetConn())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if affected < int64(amount) {
+		t.Fatalf("expected more than %d deals to be affected but only %d were", amount, affected)
 	}
 }
